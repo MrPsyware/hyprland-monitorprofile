@@ -1,0 +1,7 @@
+# Compiled binary
+/monitorprofile
+/hyprland-monitorprofile
+
+# Editor / tooling
+/.vscode/
+/.claude/
