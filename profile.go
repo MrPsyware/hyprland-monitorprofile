@@ -28,10 +28,21 @@ type MonitorSpec struct {
 	MirrorOf string `json:"mirrorOf,omitempty"`
 }
 
+// WorkspaceSpec pins a workspace to a monitor (by fingerprint) when the
+// profile is applied. This is a one-shot move at apply time, not a
+// persistent Hyprland binding, so a workspace moved by hand afterwards
+// stays put until the next apply.
+type WorkspaceSpec struct {
+	Workspace   string `json:"workspace"`
+	Fingerprint string `json:"fingerprint"`
+	Description string `json:"description,omitempty"`
+}
+
 type Profile struct {
-	Name      string        `json:"name"`
-	Monitors  []MonitorSpec `json:"monitors"`
-	UpdatedAt time.Time     `json:"updatedAt"`
+	Name       string          `json:"name"`
+	Monitors   []MonitorSpec   `json:"monitors"`
+	Workspaces []WorkspaceSpec `json:"workspaces,omitempty"`
+	UpdatedAt  time.Time       `json:"updatedAt"`
 }
 
 type Store struct {
@@ -238,14 +249,21 @@ func keywordFor(pair Pair, fpToName map[string]string) string {
 	return kw
 }
 
-// buildCommands turns a match into the list of hyprctl keyword arguments.
-func buildCommands(m *MatchResult) []string {
+// matchFPToName maps each matched fingerprint to the port name it landed
+// on in this match.
+func matchFPToName(m *MatchResult) map[string]string {
 	fpToName := map[string]string{}
 	for _, p := range m.Pairs {
 		if _, ok := fpToName[p.Spec.Fingerprint]; !ok {
 			fpToName[p.Spec.Fingerprint] = p.Monitor.Name
 		}
 	}
+	return fpToName
+}
+
+// buildCommands turns a match into the list of hyprctl keyword arguments.
+func buildCommands(m *MatchResult) []string {
+	fpToName := matchFPToName(m)
 	var cmds []string
 	for _, p := range m.Pairs {
 		cmds = append(cmds, keywordFor(p, fpToName))
@@ -253,11 +271,34 @@ func buildCommands(m *MatchResult) []string {
 	return cmds
 }
 
+// workspaceDispatches returns the `dispatch moveworkspacetomonitor ...`
+// arguments for the profile's workspace assignments, skipping any whose
+// target monitor is not connected in this match.
+func workspaceDispatches(m *MatchResult) []string {
+	if m.Profile == nil || len(m.Profile.Workspaces) == 0 {
+		return nil
+	}
+	fpToName := matchFPToName(m)
+	var cmds []string
+	for _, ws := range m.Profile.Workspaces {
+		name, ok := fpToName[ws.Fingerprint]
+		if !ok {
+			continue // target monitor not plugged in; leave workspace alone
+		}
+		cmds = append(cmds, fmt.Sprintf("moveworkspacetomonitor %s %s", ws.Workspace, name))
+	}
+	return cmds
+}
+
 func applyMatch(m *MatchResult, dryRun bool) error {
 	cmds := buildCommands(m)
+	wsCmds := workspaceDispatches(m)
 	if dryRun {
 		for _, c := range cmds {
 			fmt.Println("hyprctl keyword", c)
+		}
+		for _, c := range wsCmds {
+			fmt.Println("hyprctl dispatch", c)
 		}
 		return nil
 	}
@@ -265,8 +306,21 @@ func applyMatch(m *MatchResult, dryRun bool) error {
 	for _, c := range cmds {
 		batch = append(batch, "keyword "+c)
 	}
-	_, err := hyprctl("--batch", joinBatch(batch))
-	return err
+	if _, err := hyprctl("--batch", joinBatch(batch)); err != nil {
+		return err
+	}
+	if len(wsCmds) > 0 {
+		var wsBatch []string
+		for _, c := range wsCmds {
+			wsBatch = append(wsBatch, "dispatch "+c)
+		}
+		// Workspace moves are best-effort: a workspace that does not exist
+		// yet cannot be moved, and that is fine.
+		if _, err := hyprctl("--batch", joinBatch(wsBatch)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func joinBatch(cmds []string) string {

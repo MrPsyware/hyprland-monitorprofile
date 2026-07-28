@@ -26,6 +26,8 @@ const wizardHelp = `Commands (monitors are referenced by number or port name):
   vrr <m> on|off                    variable refresh rate
   enable <m> / disable <m>          turn a monitor on or off
   mirror <m> <m2> / unmirror <m>    mirror m onto m2's image, or stop
+  workspace <n[-n]> <m>             pin workspace(s) to a monitor on apply
+  workspace <n[-n]> off             remove a workspace pin
   revert                            restore the layout from wizard start
   save                              save the profile and exit
   quit                              exit (asks about reverting if changed)
@@ -40,6 +42,7 @@ type wizard struct {
 	name    string
 	initial *Profile // layout at wizard start, for revert
 	keep    []MonitorSpec
+	ws      []WorkspaceSpec // workspace->monitor assignments for this profile
 	mons    []HyprMonitor
 	in      lineReader
 	dirty   bool
@@ -95,6 +98,7 @@ func runWizard(name string, seed *Profile) error {
 		}
 		// Monitors in the profile but not connected are preserved on save.
 		w.keep = m.Missing
+		w.ws = append([]WorkspaceSpec(nil), seed.Workspaces...)
 		w.dirty = true
 	}
 	if err := w.refresh(); err != nil {
@@ -163,6 +167,8 @@ func (w *wizard) dispatch(f []string) (done bool, err error) {
 		err = w.mirror(f[1:])
 	case "unmirror":
 		err = w.unmirror(f[1:])
+	case "workspace", "ws":
+		err = w.setWorkspace(f[1:])
 	case "revert":
 		err = w.revert()
 	case "save":
@@ -462,6 +468,83 @@ func (w *wizard) unmirror(args []string) error {
 	return w.applySpec(m, spec)
 }
 
+// parseWorkspaces expands "2" to ["2"] and "1-4" to ["1","2","3","4"].
+func parseWorkspaces(tok string) ([]string, error) {
+	lo, hi, ok := strings.Cut(tok, "-")
+	if !ok {
+		if _, err := strconv.Atoi(tok); err != nil {
+			return nil, fmt.Errorf("workspace must be a number or range (e.g. 2 or 1-4)")
+		}
+		return []string{tok}, nil
+	}
+	a, err1 := strconv.Atoi(lo)
+	b, err2 := strconv.Atoi(hi)
+	if err1 != nil || err2 != nil || a < 1 || b < a {
+		return nil, fmt.Errorf("bad workspace range %q (want low-high, e.g. 1-4)", tok)
+	}
+	var out []string
+	for n := a; n <= b; n++ {
+		out = append(out, strconv.Itoa(n))
+	}
+	return out, nil
+}
+
+// setWorkspace assigns workspace(s) to a monitor (or removes the pin with
+// "off"), records it in the profile, and applies it live so it is visible
+// immediately.
+func (w *wizard) setWorkspace(args []string) error {
+	if len(args) != 2 {
+		return fmt.Errorf("usage: workspace <n[-n]> <monitor>|off")
+	}
+	spaces, err := parseWorkspaces(args[0])
+	if err != nil {
+		return err
+	}
+	if args[1] == "off" {
+		for _, ws := range spaces {
+			w.removeWorkspace(ws)
+		}
+		w.dirty = true
+		fmt.Printf("  removed pin for workspace(s) %s\n", strings.Join(spaces, ","))
+		w.show()
+		return nil
+	}
+	m, err := w.resolve(args[1])
+	if err != nil {
+		return err
+	}
+	var dispatch []string
+	for _, ws := range spaces {
+		w.removeWorkspace(ws)
+		w.ws = append(w.ws, WorkspaceSpec{
+			Workspace:   ws,
+			Fingerprint: m.Fingerprint(),
+			Description: m.Description,
+		})
+		dispatch = append(dispatch, "dispatch moveworkspacetomonitor "+ws+" "+m.Name)
+	}
+	w.dirty = true
+	// Best-effort: workspaces that do not exist yet cannot be moved.
+	if _, err := hyprctl("--batch", joinBatch(dispatch)); err != nil {
+		return err
+	}
+	if err := w.refresh(); err != nil {
+		return err
+	}
+	w.show()
+	return nil
+}
+
+func (w *wizard) removeWorkspace(ws string) {
+	out := w.ws[:0]
+	for _, s := range w.ws {
+		if s.Workspace != ws {
+			out = append(out, s)
+		}
+	}
+	w.ws = out
+}
+
 // identify flashes each monitor's number on its screen, one at a time.
 // Hyprland renders every active notification on the currently focused
 // monitor, so overlapping notifications would all collapse onto one
@@ -516,6 +599,7 @@ func (w *wizard) save() error {
 	p := snapshotProfile(w.name, w.mons)
 	// Keep monitors from the edited profile that aren't connected here.
 	p.Monitors = append(p.Monitors, w.keep...)
+	p.Workspaces = w.ws
 	store.Profiles[w.name] = p
 	if err := store.save(); err != nil {
 		return err
@@ -523,6 +607,9 @@ func (w *wizard) save() error {
 	fmt.Printf("saved profile %q with %d monitor(s)", w.name, len(p.Monitors))
 	if len(w.keep) > 0 {
 		fmt.Printf(" (%d preserved from the old profile, not connected here)", len(w.keep))
+	}
+	if len(p.Workspaces) > 0 {
+		fmt.Printf(", %d workspace pin(s)", len(p.Workspaces))
 	}
 	fmt.Println()
 	return nil
@@ -547,6 +634,31 @@ func (w *wizard) show() {
 	for i, m := range w.mons {
 		fmt.Printf("  [%d] %s\n", i+1, describeMonitor(m))
 	}
+	if len(w.ws) > 0 {
+		fmt.Println("  workspace pins (applied on profile apply):")
+		for _, s := range sortedWorkspaces(w.ws) {
+			connected := ""
+			if _, ok := fpToNameMap(w.mons)[s.Fingerprint]; !ok {
+				connected = "  (monitor not connected here)"
+			}
+			fmt.Printf("    ws %-3s -> %s%s\n", s.Workspace, s.Description, connected)
+		}
+	}
+}
+
+// sortedWorkspaces returns the specs ordered by numeric workspace when
+// possible, for stable display.
+func sortedWorkspaces(ws []WorkspaceSpec) []WorkspaceSpec {
+	out := append([]WorkspaceSpec(nil), ws...)
+	sort.Slice(out, func(i, j int) bool {
+		a, ea := strconv.Atoi(out[i].Workspace)
+		b, eb := strconv.Atoi(out[j].Workspace)
+		if ea == nil && eb == nil {
+			return a < b
+		}
+		return out[i].Workspace < out[j].Workspace
+	})
+	return out
 }
 
 // drawMap renders enabled monitors as boxes on a character grid,

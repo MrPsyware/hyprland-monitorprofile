@@ -102,6 +102,8 @@ func wizardCompleter(mons []HyprMonitor) readline.AutoCompleter {
 		readline.PcItem("disable", monItems()...),
 		readline.PcItem("mirror", monItems(monItems()...)...),
 		readline.PcItem("unmirror", monItems()...),
+		readline.PcItem("workspace", monItems(append(monItems(), readline.PcItem("off"))...)...),
+		readline.PcItem("ws", monItems(append(monItems(), readline.PcItem("off"))...)...),
 		readline.PcItem("revert"),
 		readline.PcItem("save"),
 		readline.PcItem("quit"),

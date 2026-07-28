@@ -52,6 +52,7 @@ swap 2 3                  swap two monitors' positions
 rotate 4 270              rotate 90/180/270 (0 to reset)
 move 1 1920 0             exact position, scale 2 1.25, mode 3 1920x1080@60
 disable 1 / enable 1      turn panels off/on, mirror 2 3 / unmirror 2
+workspace 1-4 3           pin workspaces 1..4 to monitor 3 (workspace 2 off)
 revert                    put everything back the way it was
 save                      write the profile and exit
 ```
@@ -68,6 +69,24 @@ profile based on what's plugged in.
 Profiles are stored in `~/.config/monitorprofile/profiles.json`. Saved
 settings per monitor: mode, position, scale, transform, VRR,
 mirroring, and disabled state.
+
+## Workspace pinning
+
+A profile can pin workspaces to a particular monitor — e.g. keep
+workspaces 1–4 on your main display rather than the laptop panel. Set it
+in the wizard (`workspace 1-4 <monitor>`, or `workspace 2 off` to remove
+a pin); pins are keyed by the monitor's fingerprint, so they follow the
+monitor across port renames just like the layout does.
+
+Pinning is a **one-shot move applied when the profile is applied**, using
+`moveworkspacetomonitor` — not a persistent Hyprland `workspace = ...`
+binding. So after the profile is applied you can freely drag a workspace
+to another monitor (say, move your terminal's workspace elsewhere) and it
+stays there; nothing pulls it back during normal use. The pins are
+re-asserted only on the next apply — i.e. a manual `apply`, or a hotplug
+event when the watch daemon re-applies (a config reload also re-applies,
+which re-asserts the pins). Workspaces whose target monitor isn't
+connected are left untouched.
 
 ## Auto-apply on hotplug
 

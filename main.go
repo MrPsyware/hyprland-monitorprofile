@@ -81,8 +81,14 @@ func cmdSave(args []string) error {
 	if err != nil {
 		return err
 	}
-	_, existed := store.Profiles[name]
-	store.Profiles[name] = snapshotProfile(name, mons)
+	prev, existed := store.Profiles[name]
+	p := snapshotProfile(name, mons)
+	// A plain save only re-snapshots the monitor layout; keep any workspace
+	// pins already configured for this profile (set via the wizard).
+	if existed {
+		p.Workspaces = prev.Workspaces
+	}
+	store.Profiles[name] = p
 	if err := store.save(); err != nil {
 		return err
 	}
@@ -93,6 +99,9 @@ func cmdSave(args []string) error {
 	fmt.Printf("%s profile %q with %d monitor(s):\n", verb, name, len(mons))
 	for _, m := range mons {
 		fmt.Printf("  %s\n", describeMonitor(m))
+	}
+	if len(p.Workspaces) > 0 {
+		fmt.Printf("  (kept %d workspace pin(s))\n", len(p.Workspaces))
 	}
 	return nil
 }
@@ -214,6 +223,9 @@ func cmdShow(args []string) error {
 			state += " mirror of " + s.MirrorOf
 		}
 		fmt.Printf("  %-40s %s\n", s.Description, state)
+	}
+	for _, s := range sortedWorkspaces(p.Workspaces) {
+		fmt.Printf("  workspace %-3s -> %s\n", s.Workspace, s.Description)
 	}
 	return nil
 }

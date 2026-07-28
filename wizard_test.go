@@ -1,9 +1,59 @@
 package main
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestParseWorkspaces(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string
+		err  bool
+	}{
+		{"2", []string{"2"}, false},
+		{"1-4", []string{"1", "2", "3", "4"}, false},
+		{"3-3", []string{"3"}, false},
+		{"4-1", nil, true},
+		{"x", nil, true},
+		{"1-x", nil, true},
+	}
+	for _, c := range cases {
+		got, err := parseWorkspaces(c.in)
+		if (err != nil) != c.err {
+			t.Errorf("parseWorkspaces(%q) err=%v want err=%v", c.in, err, c.err)
+			continue
+		}
+		if !c.err && !reflect.DeepEqual(got, c.want) {
+			t.Errorf("parseWorkspaces(%q) = %v want %v", c.in, got, c.want)
+		}
+	}
+}
+
+// Workspace pins target a fingerprint and are emitted only for monitors
+// present in the match; a pin to an absent monitor is silently skipped so
+// the workspace is left wherever it is.
+func TestWorkspaceDispatches(t *testing.T) {
+	main := dell("DP-7", "MAIN01", 0)
+	p := snapshotProfile("office", []HyprMonitor{main})
+	p.Workspaces = []WorkspaceSpec{
+		{Workspace: "1", Fingerprint: main.Fingerprint()},
+		{Workspace: "2", Fingerprint: main.Fingerprint()},
+		{Workspace: "9", Fingerprint: "Absent|Monitor|ZZZ"},
+	}
+
+	// Replugged onto a different port name.
+	m := matchProfile(p, []HyprMonitor{dell("DP-3", "MAIN01", 0)})
+	got := workspaceDispatches(&m)
+	want := []string{
+		"moveworkspacetomonitor 1 DP-3",
+		"moveworkspacetomonitor 2 DP-3",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("workspaceDispatches = %v, want %v", got, want)
+	}
+}
 
 func TestLogicalSize(t *testing.T) {
 	cases := []struct {
