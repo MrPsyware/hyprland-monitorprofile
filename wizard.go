@@ -218,15 +218,13 @@ func (w *wizard) spec(m HyprMonitor) MonitorSpec {
 // applySpec pushes one monitor's spec live, then re-reads state and
 // redraws the map.
 func (w *wizard) applySpec(m HyprMonitor, spec MonitorSpec) error {
-	return w.applyKeywords(keywordFor(Pair{Spec: spec, Monitor: m}, fpToNameMap(w.mons)))
+	return w.applyConfigs(monConfigFromSpec(m.Name, spec, fpToNameMap(w.mons)))
 }
 
-func (w *wizard) applyKeywords(kws ...string) error {
-	var batch []string
-	for _, kw := range kws {
-		batch = append(batch, "keyword "+kw)
-	}
-	if _, err := hyprctl("--batch", joinBatch(batch)); err != nil {
+// applyConfigs applies monitor configs live, marks the draft dirty, then
+// re-reads state and redraws the map.
+func (w *wizard) applyConfigs(cfgs ...monConfig) error {
+	if err := applyMonitors(cfgs, false); err != nil {
 		return err
 	}
 	w.dirty = true
@@ -336,7 +334,7 @@ func (w *wizard) swap(args []string) error {
 	sa, sb := w.spec(a), w.spec(b)
 	sa.X, sa.Y, sb.X, sb.Y = sb.X, sb.Y, sa.X, sa.Y
 	fp := fpToNameMap(w.mons)
-	return w.applyKeywords(keywordFor(Pair{Spec: sa, Monitor: a}, fp), keywordFor(Pair{Spec: sb, Monitor: b}, fp))
+	return w.applyConfigs(monConfigFromSpec(a.Name, sa, fp), monConfigFromSpec(b.Name, sb, fp))
 }
 
 func (w *wizard) rotate(args []string) error {
@@ -382,10 +380,14 @@ func (w *wizard) setMode(args []string) error {
 	if err != nil {
 		return err
 	}
-	// Let Hyprland parse the mode string; snap position/scale/transform on.
-	kw := fmt.Sprintf("monitor %s,%s,%dx%d,%s,transform,%d",
-		m.Name, args[1], m.X, m.Y, formatFloat(m.Scale), m.Transform)
-	return w.applyKeywords(kw)
+	// Let Hyprland parse the mode string; keep current position/scale/transform.
+	return w.applyConfigs(monConfig{
+		name:      m.Name,
+		mode:      args[1],
+		position:  fmt.Sprintf("%dx%d", m.X, m.Y),
+		scale:     formatFloat(m.Scale),
+		transform: m.Transform,
+	})
 }
 
 func (w *wizard) listModes(args []string) error {
@@ -428,11 +430,11 @@ func (w *wizard) setEnabled(args []string, enable bool) error {
 		return err
 	}
 	if !enable {
-		return w.applyKeywords(fmt.Sprintf("monitor %s,disable", m.Name))
+		return w.applyConfigs(monConfig{name: m.Name, disabled: true})
 	}
 	// Re-enable at preferred mode to the right of everything; then place it.
 	fmt.Println("  enabling at preferred mode; use `place` to position it")
-	return w.applyKeywords(fmt.Sprintf("monitor %s,preferred,auto,1", m.Name))
+	return w.applyConfigs(monConfig{name: m.Name, mode: "preferred", position: "auto", scale: "1"})
 }
 
 func (w *wizard) mirror(args []string) error {
@@ -513,7 +515,7 @@ func (w *wizard) setWorkspace(args []string) error {
 	if err != nil {
 		return err
 	}
-	var dispatch []string
+	var moves []WorkspaceMove
 	for _, ws := range spaces {
 		w.removeWorkspace(ws)
 		w.ws = append(w.ws, WorkspaceSpec{
@@ -521,11 +523,11 @@ func (w *wizard) setWorkspace(args []string) error {
 			Fingerprint: m.Fingerprint(),
 			Description: m.Description,
 		})
-		dispatch = append(dispatch, "dispatch moveworkspacetomonitor "+ws+" "+m.Name)
+		moves = append(moves, WorkspaceMove{Workspace: ws, Monitor: m.Name})
 	}
 	w.dirty = true
 	// Best-effort: workspaces that do not exist yet cannot be moved.
-	if _, err := hyprctl("--batch", joinBatch(dispatch)); err != nil {
+	if err := applyWorkspaceMoves(moves, false); err != nil {
 		return err
 	}
 	if err := w.refresh(); err != nil {
@@ -561,7 +563,7 @@ func (w *wizard) identify() error {
 		if m.Disabled {
 			continue
 		}
-		if _, err := hyprctl("dispatch", "focusmonitor", m.Name); err != nil {
+		if err := focusMonitor(m.Name); err != nil {
 			return err
 		}
 		msg := fmt.Sprintf("fontsize:35   [%d]  %s  (%s)", i+1, m.Description, m.Name)
@@ -571,7 +573,7 @@ func (w *wizard) identify() error {
 		time.Sleep(1500 * time.Millisecond)
 	}
 	if focused != "" {
-		_, _ = hyprctl("dispatch", "focusmonitor", focused)
+		_ = focusMonitor(focused)
 	}
 	return nil
 }

@@ -45,13 +45,41 @@ func TestWorkspaceDispatches(t *testing.T) {
 
 	// Replugged onto a different port name.
 	m := matchProfile(p, []HyprMonitor{dell("DP-3", "MAIN01", 0)})
-	got := workspaceDispatches(&m)
-	want := []string{
-		"moveworkspacetomonitor 1 DP-3",
-		"moveworkspacetomonitor 2 DP-3",
+	got := workspaceMoves(&m)
+	want := []WorkspaceMove{
+		{Workspace: "1", Monitor: "DP-3"},
+		{Workspace: "2", Monitor: "DP-3"},
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("workspaceDispatches = %v, want %v", got, want)
+		t.Fatalf("workspaceMoves = %v, want %v", got, want)
+	}
+}
+
+// The Lua and legacy renderings of a monitor config must both carry the
+// resolved port name, mode, position, scale, transform, and mirror.
+func TestMonConfigRendering(t *testing.T) {
+	cfg := monConfig{name: "DP-3", mode: "1920x1080@60", position: "0x0", scale: "1", transform: 3, vrr: true}
+	if got, want := cfg.keyword(), "monitor DP-3,1920x1080@60,0x0,1,transform,3,vrr,1"; got != want {
+		t.Errorf("keyword = %q want %q", got, want)
+	}
+	if got, want := cfg.lua(), `hl.monitor({ output = "DP-3", mode = "1920x1080@60", position = "0x0", scale = 1, transform = 3, vrr = 1 })`; got != want {
+		t.Errorf("lua = %q want %q", got, want)
+	}
+
+	mir := monConfig{name: "DP-4", mode: "1920x1080@60", position: "0x0", scale: "1", mirror: "DP-3"}
+	if got, want := mir.keyword(), "monitor DP-4,1920x1080@60,0x0,1,mirror,DP-3"; got != want {
+		t.Errorf("mirror keyword = %q want %q", got, want)
+	}
+	if got, want := mir.lua(), `hl.monitor({ output = "DP-4", mode = "1920x1080@60", position = "0x0", scale = 1, mirror = "DP-3" })`; got != want {
+		t.Errorf("mirror lua = %q want %q", got, want)
+	}
+
+	off := monConfig{name: "DP-5", disabled: true}
+	if got, want := off.keyword(), "monitor DP-5,disable"; got != want {
+		t.Errorf("disable keyword = %q want %q", got, want)
+	}
+	if got, want := off.lua(), `hl.monitor({ output = "DP-5", disabled = true })`; got != want {
+		t.Errorf("disable lua = %q want %q", got, want)
 	}
 }
 

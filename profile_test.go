@@ -13,6 +13,16 @@ func dell(name, serial string, x int) HyprMonitor {
 	}
 }
 
+// keywordCmds renders a match's monitor configs as legacy keyword args,
+// for asserting the fingerprint->port mapping independent of parser mode.
+func keywordCmds(m *MatchResult) []string {
+	var out []string
+	for _, c := range buildMonConfigs(m) {
+		out = append(out, c.keyword())
+	}
+	return out
+}
+
 // After an unplug/replug the port names change but fingerprints stay the
 // same; the profile must follow the fingerprints to the new names.
 func TestMatchSurvivesPortRename(t *testing.T) {
@@ -25,7 +35,7 @@ func TestMatchSurvivesPortRename(t *testing.T) {
 	if len(m.Pairs) != 2 || len(m.Missing) != 0 || len(m.Extra) != 0 {
 		t.Fatalf("pairs=%d missing=%d extra=%d, want 2/0/0", len(m.Pairs), len(m.Missing), len(m.Extra))
 	}
-	got := buildCommands(&m)
+	got := keywordCmds(&m)
 	want := []string{
 		"monitor DP-10,1920x1080@60,0x0,1,transform,0",
 		"monitor DP-9,1920x1080@60,1920x0,1,transform,0",
@@ -92,7 +102,7 @@ func TestMirrorAndDisable(t *testing.T) {
 	// Replug with shuffled names.
 	a2, b2, c2 := dell("DP-5", "AAA111", 0), dell("DP-4", "BBB222", 0), dell("DP-6", "CCC333", 0)
 	m := matchProfile(p, []HyprMonitor{a2, b2, c2})
-	got := buildCommands(&m)
+	got := keywordCmds(&m)
 	want := []string{
 		"monitor DP-5,1920x1080@60,0x0,1,transform,0",
 		"monitor DP-4,1920x1080@60,0x0,1,mirror,DP-5",
