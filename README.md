@@ -90,19 +90,41 @@ connected are left untouched.
 
 ## Auto-apply on hotplug
 
-Run the daemon from your Hyprland config:
+Run the daemon from your Hyprland config. On the classic config format:
 
 ```ini
 exec-once = monitorprofile watch
 ```
 
+On the Lua config format (Hyprland 0.56+, e.g. current Omarchy), add to
+`autostart.lua` instead:
+
+```lua
+o.launch_on_start("monitorprofile watch")   -- Omarchy helper
+-- or, without the helper:
+hl.on("hyprland.start", function() hl.exec_cmd("monitorprofile watch") end)
+```
+
 It listens on Hyprland's event socket and re-applies the best-matching
 profile (debounced 2s) whenever a monitor is added or removed, and also
-after `configreloaded` — important because a Hyprland config reload reverts
-runtime `keyword` changes. Keep your `hyprland.conf` monitor rules generic
-(e.g. `monitor = , preferred, auto, 1`) and let profiles do the specific
-placement; hard-coded `monitor = DP-6, ...` lines would fight the daemon
-and break on renames anyway.
+after `configreloaded` — important because a config reload reverts runtime
+monitor changes. Keep your generic monitor rule as the only one (e.g.
+`monitor = , preferred, auto, 1` / `hl.monitor({ output = "", mode =
+"preferred", position = "auto", scale = "auto" })`) and let profiles do the
+specific placement; hard-coded per-output rules would fight the daemon and
+break on renames anyway.
+
+## Hyprland compatibility
+
+Works on both Hyprland config parsers. On 0.56+ (the Lua parser) the layout
+is applied through `hyprctl eval` (`hl.monitor{...}`,
+`hl.dispatch(hl.dsp.workspace.move{...})`); on older Hyprland it uses the
+legacy `hyprctl keyword` / `dispatch`. The parser is detected automatically.
+
+Omarchy 0.56+ ships its own monitor daemon, `hyprmoncfgd`, which manages the
+layout too and will fight this tool. To let monitorprofile own the layout,
+disable it: `systemctl --user disable --now hyprmoncfgd.service` (reversible
+with `enable --now`).
 
 ## Matching rules
 
